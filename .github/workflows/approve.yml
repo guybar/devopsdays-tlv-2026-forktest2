@@ -1,0 +1,62 @@
+name: Approve
+
+on:
+  workflow_dispatch:
+    inputs:
+      approver:
+        description: "Approver name (from ServiceNow)"
+        required: true
+      role:
+        description: "Approver role (must be 'Release Manager')"
+        required: true
+      ticket:
+        description: "ServiceNow change ticket number"
+        required: true
+
+env:
+  JF_URL: ${{ vars.JF_URL }}
+  PROJECT_KEY: ${{ vars.PROJECT_KEY }}
+  EVIDENCE_KEY_ALIAS: ${{ vars.EVIDENCE_KEY_ALIAS }}
+  IMAGE_NAME: ledger-api
+
+jobs:
+  approve:
+    name: Record approval
+    runs-on: ubuntu-24.04
+    env:
+      APPROVER: ${{ inputs.approver }}
+      ROLE: ${{ inputs.role }}
+      TICKET: ${{ inputs.ticket }}
+      JFROG_CLI_SIGNING_KEY: ${{ secrets.JFROG_CLI_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Enforce Release Manager role
+        run: |
+          if [ "${{ inputs.role }}" != "Release Manager" ]; then
+            echo "::error::Approval rejected: role must be 'Release Manager', got '${{ inputs.role }}'"
+            exit 1
+          fi
+      - uses: jfrog/setup-jfrog-cli@v5
+        env:
+          JF_URL: ${{ vars.JF_URL }}
+          JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+        with:
+          disable-auto-build-publish: true
+          disable-auto-evidence-collection: true
+      - name: Locate build
+        id: probe
+        run: bash scripts/ci/identity.sh
+      - name: Fail if no build found
+        if: steps.probe.outputs.built != 'true'
+        run: |
+          echo "::error::No build found for the current content. Cannot record approval."
+          exit 1
+      - name: Record approval attestation
+        env:
+          TREE: ${{ steps.probe.outputs.tree }}
+        run: |
+          source scripts/lib/common.sh && lab_names
+          IMAGE_PATH="${{ steps.probe.outputs.image-path }}"
+          MANIFEST="${IMAGE_PATH%/manifest.json}/manifest.json"
+          bash scripts/ci/approval-predicate.sh reports/approval.json
+          bash scripts/ci/attest.sh image "$MANIFEST" approval reports/approval.json
