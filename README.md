@@ -11,3 +11,4 @@ Ask your agent: "Implement challenge 1 with the trusted-delivery skill." (the sk
 ## Local npm
 
 `.npmrc` reads `NPM_REGISTRY`, `NPM_REGISTRY_PATH` and `NPM_TOKEN` from the environment (any `npm` command fails with "Invalid URL" if they are unset). The lab terminal exports them for you.
+
