@@ -109,6 +109,40 @@ jobs:
           jf rt set-props "${DOCKER_DEV_LOCAL}/${IMAGE_NAME}/${IMAGE_TAG}/" "lab.source.tree=${TREE}"
           jf rt build-publish
 
+  attest:
+    name: Attest
+    needs: [built-before, test, build]
+    if: needs.built-before.outputs.built != 'true'
+    runs-on: ubuntu-24.04
+    env:
+      TREE: ${{ needs.built-before.outputs.tree }}
+      JFROG_CLI_SIGNING_KEY: ${{ secrets.JFROG_CLI_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: jfrog/setup-jfrog-cli@v5
+        env:
+          JF_URL: ${{ vars.JF_URL }}
+          JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+        with:
+          disable-auto-build-publish: true
+          disable-auto-evidence-collection: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: junit
+          path: reports
+      - name: Attest build identity and unit tests
+        run: |
+          source scripts/lib/common.sh && lab_names
+          IMAGE_PATH="${DOCKER_DEV_LOCAL}/${IMAGE_NAME}/${TREE:0:12}-${GITHUB_RUN_NUMBER}"
+          MANIFEST="${IMAGE_PATH}/manifest.json"
+          bash scripts/ci/build-identity.sh reports/build-identity.json
+          jf rt set-props "${IMAGE_PATH}/" "lab.build.id=$(jq -r .buildId reports/build-identity.json)"
+          bash scripts/ci/junit-predicate.sh reports/junit.xml reports/unit-test.json
+          bash scripts/ci/attest.sh image "$MANIFEST" build-identity reports/build-identity.json
+          bash scripts/ci/attest.sh image "$MANIFEST" unit-test reports/unit-test.json
+
   skipped:
     name: Build skipped
     needs: [built-before]
