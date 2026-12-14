@@ -36,15 +36,34 @@ deny contains "unit tests have failures" if {
 	e.predicate.failed > 0
 }
 
-# STAGING: security-scan evidence must be present and verified
+# STAGING and beyond: security scan must exist and be clean of critical findings
 deny contains "no verified security-scan evidence" if {
-	input.stage == "STAGING"
+	input.stage != "DEV"
 	count(ev("security-scan")) == 0
 }
 
-# STAGING: no critical vulnerabilities allowed
 deny contains "security scan has critical vulnerabilities" if {
-	input.stage == "STAGING"
+	input.stage != "DEV"
 	some e in ev("security-scan")
 	e.predicate.critical > 0
+}
+
+# PROD: release-approval evidence from the Release Manager role is mandatory
+required_role := "Release Manager"
+
+deny contains "no verified release-approval evidence" if {
+	input.stage == "PROD"
+	count(ev("release-approval")) == 0
+}
+
+approved_by_role if {
+	some a in ev("release-approval")
+	a.predicate.role == required_role
+}
+
+deny contains reason if {
+	input.stage == "PROD"
+	count(ev("release-approval")) > 0
+	not approved_by_role
+	reason := sprintf("release approval is not from the %s role", [required_role])
 }

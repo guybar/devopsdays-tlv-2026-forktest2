@@ -7,8 +7,10 @@ on:
         description: "Approver name (from ServiceNow)"
         required: true
       role:
-        description: "Approver role (must be 'Release Manager')"
-        required: true
+        description: "Approver role"
+        type: choice
+        options: [Release Manager, Developer]
+        default: Release Manager
       ticket:
         description: "ServiceNow change ticket number"
         required: true
@@ -30,12 +32,8 @@ jobs:
       JFROG_CLI_SIGNING_KEY: ${{ secrets.JFROG_CLI_SIGNING_KEY }}
     steps:
       - uses: actions/checkout@v5
-      - name: Enforce Release Manager role
-        run: |
-          if [ "${{ inputs.role }}" != "Release Manager" ]; then
-            echo "::error::Approval rejected: role must be 'Release Manager', got '${{ inputs.role }}'"
-            exit 1
-          fi
+        with:
+          ref: main
       - uses: jfrog/setup-jfrog-cli@v5
         env:
           JF_URL: ${{ vars.JF_URL }}
@@ -46,17 +44,10 @@ jobs:
       - name: Locate build
         id: probe
         run: bash scripts/ci/identity.sh
-      - name: Fail if no build found
-        if: steps.probe.outputs.built != 'true'
-        run: |
-          echo "::error::No build found for the current content. Cannot record approval."
-          exit 1
-      - name: Record approval attestation
+      - name: Sign the approval
         env:
           TREE: ${{ steps.probe.outputs.tree }}
         run: |
-          source scripts/lib/common.sh && lab_names
-          IMAGE_PATH="${{ steps.probe.outputs.image-path }}"
-          MANIFEST="${IMAGE_PATH%/manifest.json}/manifest.json"
+          [ "${{ steps.probe.outputs.built }}" = "true" ] || { echo "::error::No build found for main's content"; exit 1; }
           bash scripts/ci/approval-predicate.sh reports/approval.json
-          bash scripts/ci/attest.sh image "$MANIFEST" approval reports/approval.json
+          bash scripts/ci/attest.sh image "${{ steps.probe.outputs.image-path }}" release-approval reports/approval.json
