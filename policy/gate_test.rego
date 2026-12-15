@@ -69,3 +69,27 @@ test_r5_deny_critical if {
 	e := object.union(sc, {"predicate": {"critical": 1, "high": 0}})
 	"security scan found critical findings" in gate.deny with input as mk("STAGING", [bi, ut, e])
 }
+
+# Rule 6 (PROD only)
+ra(role) := {"kind": "release-approval", "verified": true, "signer": "ci", "predicate": {"approver": "Rita", "role": role, "ticket": "CHG1"}}
+
+test_r6_allow_release_manager if gate.allow with input as mk("PROD", [bi, ut, ra("Release Manager")])
+
+test_r6_allow_wrong_role_then_correct if gate.allow with input as mk("PROD", [bi, ut, ra("Developer"), ra("Release Manager")])
+
+test_r6_allow_staging_without_approval if gate.allow with input as mk("STAGING", [bi, ut, sc])
+
+test_r6_deny_missing if {
+	not gate.allow with input as mk("PROD", [bi, ut])
+	"no verified release-approval evidence" in gate.deny with input as mk("PROD", [bi, ut])
+}
+
+test_r6_deny_unverified if {
+	e := object.union(ra("Release Manager"), {"verified": false})
+	"no verified release-approval evidence" in gate.deny with input as mk("PROD", [bi, ut, e])
+}
+
+test_r6_deny_wrong_role if {
+	not gate.allow with input as mk("PROD", [bi, ut, ra("Developer")])
+	"release-approval was not given by a Release Manager" in gate.deny with input as mk("PROD", [bi, ut, ra("Developer")])
+}
