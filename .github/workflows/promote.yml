@@ -39,9 +39,34 @@ jobs:
           echo "::error::No build found for tree ${{ steps.probe.outputs.tree }}. Promotion never builds: open a pull request from a feature branch so pr.yml builds it first."
           exit 1
 
+  verify:
+    name: Verify (policy gate)
+    needs: [built-before]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jfrog/setup-jfrog-cli@v5
+        env:
+          JF_URL: ${{ vars.JF_URL }}
+          JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+        with:
+          disable-auto-build-publish: true
+          disable-auto-evidence-collection: true
+      - name: Install opa
+        run: |
+          curl -fsSL -o opa https://openpolicyagent.org/downloads/latest/opa_linux_amd64_static
+          chmod +x opa && sudo mv opa /usr/local/bin/
+      - name: Gather the evidence and evaluate the policy
+        env:
+          TREE: ${{ needs.built-before.outputs.tree }}
+        run: |
+          mkdir -p reports
+          bash scripts/gate/collect.sh "${{ needs.built-before.outputs.image-path }}" "$STAGE" reports/gate-input.json
+          bash scripts/gate/decide.sh reports/gate-input.json
+
   promote:
     name: Promote
-    needs: [built-before]
+    needs: [built-before, verify]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
