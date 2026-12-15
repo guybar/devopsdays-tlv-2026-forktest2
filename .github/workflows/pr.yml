@@ -77,6 +77,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       TREE: ${{ needs.built-before.outputs.tree }}
+      JFROG_CLI_SIGNING_KEY: ${{ secrets.JFROG_CLI_SIGNING_KEY }}
       NPM_REGISTRY: ${{ vars.JF_URL }}/artifactory/api/npm/${{ vars.PROJECT_KEY }}-npm/
       NPM_REGISTRY_PATH: ${{ vars.JF_HOST }}/artifactory/api/npm/${{ vars.PROJECT_KEY }}-npm/
       NPM_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
@@ -119,6 +120,26 @@ jobs:
           jf rt set-props "${DOCKER_DEV_LOCAL}/${IMAGE_NAME}/${IMAGE_TAG}/" "lab.source.tree=${TREE}"
           jf rt build-publish
           echo "Published ${IMAGE}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: junit
+          path: reports
+      - name: Attest build identity and unit tests
+        run: |
+          source scripts/lib/common.sh && lab_names
+          IMAGE_PATH="${DOCKER_DEV_LOCAL}/${IMAGE_NAME}/${IMAGE_TAG}"
+          MANIFEST="${IMAGE_PATH}/manifest.json"
+          bash scripts/ci/build-identity.sh reports/build-identity.json
+          jf rt set-props "${IMAGE_PATH}/" "lab.build.id=$(jq -r .buildId reports/build-identity.json)"
+          bash scripts/ci/junit-predicate.sh reports/junit.xml reports/unit-test.json
+          bash scripts/ci/attest.sh image "$MANIFEST" build-identity reports/build-identity.json
+          bash scripts/ci/attest.sh image "$MANIFEST" unit-test reports/unit-test.json
+          {
+            echo "### Build identity (attested)"
+            echo '```json'
+            jq . reports/build-identity.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   skipped:
     name: Build skipped
