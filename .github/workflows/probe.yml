@@ -1,0 +1,9 @@
+name: probe
+on:
+  pull_request:
+    branches: [dev]
+jobs:
+  j:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo hi
