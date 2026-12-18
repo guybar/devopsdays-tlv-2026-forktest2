@@ -67,3 +67,24 @@ test_r5_allow_staging_clean if gate.allow with input as mk("STAGING", array.conc
 test_r5_allow_dev_without_scan if gate.allow with input as mk("DEV", good)
 
 test_fail_closed_empty_evidence if not gate.allow with input as mk("DEV", [])
+
+# rule 6 (PROD approval by role)
+ra(role) := {"kind": "release-approval", "verified": true, "signer": "cm", "predicate": {"approver": "x", "role": role, "ticket": "T-1"}}
+
+test_r6_deny_prod_no_approval if {
+	"no verified release-approval evidence" in gate.deny with input as mk("PROD", good)
+}
+
+test_r6_deny_prod_unverified_approval if {
+	"no verified release-approval evidence" in gate.deny with input as mk("PROD", array.concat(good, [object.union(ra("Release Manager"), {"verified": false})]))
+}
+
+test_r6_deny_prod_wrong_role if {
+	"no release-approval from the Release Manager role" in gate.deny with input as mk("PROD", array.concat(good, [ra("Developer")]))
+}
+
+test_r6_allow_prod_release_manager if gate.allow with input as mk("PROD", array.concat(good, [ra("Release Manager")]))
+
+test_r6_wrong_role_does_not_block_correct if gate.allow with input as mk("PROD", array.concat(good, [ra("Developer"), ra("Release Manager")]))
+
+test_r6_dev_needs_no_approval if gate.allow with input as mk("DEV", good)
