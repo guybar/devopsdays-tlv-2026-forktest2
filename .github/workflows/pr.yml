@@ -1,0 +1,184 @@
+# STEP 1 - BUILD ONCE: test, build and publish the image only when the content is new.
+#
+# Branch flow:  feature  ->  dev  ->  staging  ->  main
+#
+#   PR into dev      new content  -> unit tests, build & publish (and later: attest, scan)
+#   PR dev->staging  same content -> everything after "Built before?" is SKIPPED
+name: Gate the change
+
+run-name: "${{ github.head_ref || github.ref_name }} -> ${{ github.base_ref || github.ref_name }} - gate the change"
+
+on:
+  pull_request:
+    branches: [dev, staging, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  JF_URL: ${{ vars.JF_URL }}
+  PROJECT_KEY: ${{ vars.PROJECT_KEY }}
+  EVIDENCE_KEY_ALIAS: ${{ vars.EVIDENCE_KEY_ALIAS }}
+  IMAGE_NAME: ledger-api
+
+jobs:
+  # ---------------------------------------------------------------------------------------------------
+  built-before:
+    name: Built before?
+    runs-on: ubuntu-24.04
+    outputs:
+      tree: ${{ steps.probe.outputs.tree }}
+      built: ${{ steps.probe.outputs.built }}
+      image-path: ${{ steps.probe.outputs.image-path }}
+    steps:
+      # The author's own commit, not the temporary merge commit GitHub builds for a pull request: the content hash
+      # must be the content under review, and the commit signature must be the author's.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - uses: jfrog/setup-jfrog-cli@v5
+        env:
+          JF_URL: ${{ vars.JF_URL }}
+          JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+        with:
+          disable-auto-build-publish: true
+          disable-auto-evidence-collection: true
+
+      - name: Ask the platform
+        id: probe
+        run: bash scripts/ci/identity.sh
+
+      - name: Summary
+        run: |
+          {
+            echo "### Built before?"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| content hash (tree) | \`${{ steps.probe.outputs.tree }}\` |"
+            echo "| already built | **${{ steps.probe.outputs.built }}** |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------------------------------
+  test:
+    name: Unit tests
+    needs: [built-before]
+    # CONTENT GATE: skipped when the platform already holds this exact content.
+    if: needs.built-before.outputs.built != 'true'
+    runs-on: ubuntu-24.04
+    env:
+      # .npmrc reads these for EVERY npm command
+      NPM_REGISTRY: ${{ vars.JF_URL }}/artifactory/api/npm/${{ vars.PROJECT_KEY }}-npm/
+      NPM_REGISTRY_PATH: ${{ vars.JF_HOST }}/artifactory/api/npm/${{ vars.PROJECT_KEY }}-npm/
+      NPM_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # Dependencies resolve through the artifact repositories via the repo-level .npmrc.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Unit tests
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: junit
+          path: reports/junit.xml
+
+  # ---------------------------------------------------------------------------------------------------
+  build:
+    name: Build & publish
+    needs: [built-before, test]
+    if: needs.built-before.outputs.built != 'true'
+    runs-on: ubuntu-24.04
+    env:
+      TREE: ${{ needs.built-before.outputs.tree }}
+      # .npmrc reads these for EVERY npm command
+      NPM_REGISTRY: ${{ vars.JF_URL }}/artifactory/api/npm/${{ vars.PROJECT_KEY }}-npm/
+      NPM_REGISTRY_PATH: ${{ vars.JF_HOST }}/artifactory/api/npm/${{ vars.PROJECT_KEY }}-npm/
+      NPM_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: jfrog/setup-jfrog-cli@v5
+        env:
+          JF_URL: ${{ vars.JF_URL }}
+          JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+        with:
+          disable-auto-build-publish: true
+          disable-auto-evidence-collection: true
+
+      - name: Name the build
+        run: |
+          source scripts/lib/common.sh
+          lab_names
+          TAG="${TREE:0:12}-${GITHUB_RUN_NUMBER}"
+          {
+            echo "BUILD_NAME=${BUILD_NAME}"
+            echo "BUILD_NUMBER=${GITHUB_RUN_NUMBER}"
+            echo "IMAGE_TAG=${TAG}"
+            echo "JF_HOST=${JF_URL#https://}"
+            echo "DOCKER_DEV_LOCAL=${DOCKER_DEV_LOCAL}"
+            echo "JFROG_CLI_BUILD_NAME=${BUILD_NAME}"
+            echo "JFROG_CLI_BUILD_NUMBER=${GITHUB_RUN_NUMBER}"
+            echo "JFROG_CLI_BUILD_PROJECT=${PROJECT_KEY}"
+          } >> "$GITHUB_ENV"
+
+      # The image copies node_modules from the workspace, so this job installs the dependencies itself.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build and push the image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+          REGISTRY_USER: ${{ vars.JF_USER }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login "$JF_HOST" -u "$REGISTRY_USER" --password-stdin
+          IMAGE="${JF_HOST}/${DOCKER_DEV_LOCAL}/${IMAGE_NAME}:${IMAGE_TAG}"
+          # --provenance=false keeps a plain manifest.json (no OCI index), so evidence has ONE obvious subject.
+          docker build --provenance=false \
+            --build-arg "BASE_IMAGE=${JF_HOST}/${PROJECT_KEY}-docker/node:22-alpine" \
+            -t "$IMAGE" .
+          # push + record the image WITH its layers in the build record (plain `jf docker push` collects nothing after a BuildKit build)
+          bash scripts/ci/publish-image.sh "$IMAGE"
+          # Stamp the content hash ON the artifact: this is what "built before?" searches for.
+          jf rt set-props "${DOCKER_DEV_LOCAL}/${IMAGE_NAME}/${IMAGE_TAG}/" "lab.source.tree=${TREE}"
+          jf rt build-publish
+
+      - name: Summary
+        run: |
+          {
+            echo "### Built once"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| image | \`${DOCKER_DEV_LOCAL}/${IMAGE_NAME}:${IMAGE_TAG}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------------------------------
+  skipped:
+    name: Build skipped
+    needs: [built-before]
+    if: needs.built-before.outputs.built == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          {
+            echo "### Already built - nothing was rebuilt"
+            echo ""
+            echo "The platform already holds \`${{ needs.built-before.outputs.image-path }}\` for content \`${{ needs.built-before.outputs.tree }}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
