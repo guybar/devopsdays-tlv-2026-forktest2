@@ -63,3 +63,23 @@ test_deny_r5_critical if {
 test_allow_r5_high_does_not_block if gate.allow with input as mk("STAGING", [bi, ut, object.union(sc, {"predicate": {"critical": 0, "high": 9}})])
 
 test_deny_missing_everything if not gate.allow with input as mk("DEV", [])
+
+# rule 6 (PROD only)
+ra(role) := {"kind": "release-approval", "verified": true, "signer": "ci", "predicate": {"approver": "x", "role": role, "ticket": "CHG1"}}
+
+test_allow_r6_release_manager if gate.allow with input as mk("PROD", [bi, ut, ra("Release Manager")])
+
+test_deny_r6_missing_approval if gate.deny["no verified release-approval evidence"] with input as mk("PROD", [bi, ut])
+
+test_deny_r6_unverified_approval if gate.deny["no verified release-approval evidence"] with input as mk("PROD", [bi, ut, object.union(ra("Release Manager"), {"verified": false})])
+
+test_deny_r6_wrong_role if {
+	r := gate.deny with input as mk("PROD", [bi, ut, ra("Developer")])
+	count({x | some x in r; startswith(x, "release-approval has no approver")}) == 1
+}
+
+test_allow_r6_wrong_then_right if gate.allow with input as mk("PROD", [bi, ut, ra("Developer"), ra("Release Manager")])
+
+test_allow_r6_right_then_wrong if gate.allow with input as mk("PROD", [bi, ut, ra("Release Manager"), ra("Developer")])
+
+test_allow_r6_not_needed_in_staging if gate.allow with input as mk("STAGING", [bi, ut, sc])
