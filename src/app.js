@@ -32,3 +32,5 @@ function createApp() {
 module.exports = { createApp };
 // ledger-api: built once
 // attested
+
+// release 1.0 candidate
