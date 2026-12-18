@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express');
 
-// In-memory ledger. The lab is about the delivery pipeline, not the business logic.
+// In-memory ledger (build-once lab). The lab is about the delivery pipeline, not the business logic.
 function createApp() {
   const app = express();
   app.use(express.json());
