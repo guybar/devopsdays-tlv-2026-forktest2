@@ -43,3 +43,19 @@ deny contains "security scan reported critical findings" if {
 	some e in ev("security-scan")
 	e.predicate.critical > 0
 }
+
+# 6 - PROD only: a verified release-approval from the required role must exist
+required_role := "Release Manager"
+
+approvals := ev("release-approval")
+
+deny contains "no verified release-approval evidence" if {
+	input.stage == "PROD"
+	count(approvals) == 0
+}
+
+deny contains "no release-approval from the Release Manager role" if {
+	input.stage == "PROD"
+	count(approvals) > 0
+	count([a | some a in approvals; a.predicate.role == required_role]) == 0
+}
