@@ -31,4 +31,4 @@ function createApp() {
 
 module.exports = { createApp };
 
-// NimbusPay ledger-api: attestation lab change
+// NimbusPay ledger-api: security scan evidence
