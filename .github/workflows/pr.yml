@@ -124,4 +124,6 @@ jobs:
     if: needs.built-before.outputs.built == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - run: echo "Already built: this content (tree ${{ needs.built-before.outputs.tree }}) has an image in the platform, nothing rebuilt." >> "$GITHUB_STEP_SUMMARY"
+      - name: Say so in the summary
+        run: |
+          echo "Already built: tree ${{ needs.built-before.outputs.tree }} has an image in the platform, nothing rebuilt." >> "$GITHUB_STEP_SUMMARY"
