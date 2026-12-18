@@ -47,3 +47,23 @@ deny contains msg if {
 	e.predicate.critical > 0
 	msg := sprintf("security scan found %v critical findings", [e.predicate.critical])
 }
+
+# 6. PROD only: a verified release-approval by the required role
+required_role := "Release Manager"
+
+approved if {
+	some a in ev("release-approval")
+	a.predicate.role == required_role
+}
+
+deny contains "no verified release-approval evidence" if {
+	input.stage == "PROD"
+	count(ev("release-approval")) == 0
+}
+
+deny contains msg if {
+	input.stage == "PROD"
+	count(ev("release-approval")) > 0
+	not approved
+	msg := sprintf("release-approval has no approver with role %v", [required_role])
+}
