@@ -1,0 +1,57 @@
+# STEP 6 - APPROVAL: an approval from the change-management system (ServiceNow, MOCKED here by the
+# workflow inputs) becomes a signed, immutable record on the artifact. Run it from the Actions tab.
+name: Approve release
+
+on:
+  workflow_dispatch:
+    inputs:
+      approver:
+        description: Approver name, as the change-management system reports it
+        required: false
+        default: Rita Release-Manager
+      role:
+        description: Approver role
+        type: choice
+        options: [Release Manager, Developer]
+        default: Release Manager
+      ticket:
+        description: Change request number
+        required: false
+        default: CHG0012345
+
+permissions:
+  contents: read
+
+env:
+  JF_URL: ${{ vars.JF_URL }}
+  PROJECT_KEY: ${{ vars.PROJECT_KEY }}
+  EVIDENCE_KEY_ALIAS: ${{ vars.EVIDENCE_KEY_ALIAS }}
+  IMAGE_NAME: ledger-api
+
+jobs:
+  approve:
+    runs-on: ubuntu-24.04
+    env:
+      JFROG_CLI_SIGNING_KEY: ${{ secrets.JFROG_CLI_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: main }
+      - uses: jfrog/setup-jfrog-cli@v5
+        env:
+          JF_URL: ${{ vars.JF_URL }}
+          JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+        with:
+          disable-auto-build-publish: true
+          disable-auto-evidence-collection: true
+      - id: probe
+        run: bash scripts/ci/identity.sh
+      - name: Sign the approval
+        env:
+          APPROVER: ${{ inputs.approver }}
+          ROLE: ${{ inputs.role }}
+          TICKET: ${{ inputs.ticket }}
+          TREE: ${{ steps.probe.outputs.tree }}
+        run: |
+          [ "${{ steps.probe.outputs.built }}" = "true" ] || { echo "::error::nothing built for main's content"; exit 1; }
+          bash scripts/ci/approval-predicate.sh reports/approval.json
+          bash scripts/ci/attest.sh image "${{ steps.probe.outputs.image-path }}" release-approval reports/approval.json
