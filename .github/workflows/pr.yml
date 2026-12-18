@@ -1,6 +1,5 @@
-# STEP 2 - ATTEST: the build identity and the unit-test results are signed and stored ON the artifact.
-#
-# Branch flow:  feature  ->  dev  ->  staging  ->  main
+# STEP 5 - SECURITY EVIDENCE: the scan runs ONCE, at build time, and its result is signed onto the artifact.
+# (Includes the Step 2 attest job.)
 #
 #   PR into dev      new content  -> unit tests, build & publish (and later: attest, scan)
 #   PR dev->staging  same content -> everything after "Built before?" is SKIPPED
@@ -202,6 +201,34 @@ jobs:
           bash scripts/ci/junit-predicate.sh reports/junit.xml reports/unit-test.json
           bash scripts/ci/attest.sh image "$MANIFEST" build-identity reports/build-identity.json
           bash scripts/ci/attest.sh image "$MANIFEST" unit-test reports/unit-test.json
+
+  # ---------------------------------------------------------------------------------------------------
+  scan:
+    name: Security scan (once, at build time)
+    needs: [built-before, build]
+    runs-on: ubuntu-24.04
+    env:
+      TREE: ${{ needs.built-before.outputs.tree }}
+      JFROG_CLI_SIGNING_KEY: ${{ secrets.JFROG_CLI_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: jfrog/setup-jfrog-cli@v5
+        env:
+          JF_URL: ${{ vars.JF_URL }}
+          JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+        with:
+          disable-auto-build-publish: true
+          disable-auto-evidence-collection: true
+      - name: Scan the image and attest the result
+        run: |
+          source scripts/lib/common.sh && lab_names
+          # the scan reads the build record that "Build & publish" published
+          export JFROG_CLI_BUILD_NAME="${BUILD_NAME}" JFROG_CLI_BUILD_NUMBER="${GITHUB_RUN_NUMBER}" JFROG_CLI_BUILD_PROJECT="${PROJECT_KEY}"
+          MANIFEST="${DOCKER_DEV_LOCAL}/${IMAGE_NAME}/${TREE:0:12}-${GITHUB_RUN_NUMBER}/manifest.json"
+          bash scripts/ci/security-scan.sh reports/security-scan.json
+          bash scripts/ci/attest.sh image "$MANIFEST" security-scan reports/security-scan.json
 
   # ---------------------------------------------------------------------------------------------------
   skipped:
