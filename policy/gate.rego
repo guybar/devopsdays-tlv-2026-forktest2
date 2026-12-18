@@ -41,3 +41,24 @@ deny contains "critical vulnerabilities found" if {
 	some e in ev("security-scan")
 	e.predicate.critical > 0
 }
+
+# PROD (release): an approval from the Release Manager role is mandatory (role-based approval).
+required_role := "Release Manager"
+
+deny contains "no verified release-approval evidence" if {
+	input.stage == "PROD"
+	count(ev("release-approval")) == 0
+}
+
+approved_by_role if {
+	some a in ev("release-approval")
+	a.predicate.role == required_role
+}
+
+# an approval from another role does not count; one approval from the required role is enough
+deny contains reason if {
+	input.stage == "PROD"
+	count(ev("release-approval")) > 0
+	not approved_by_role
+	reason := sprintf("release approval is not from the %s role", [required_role])
+}
